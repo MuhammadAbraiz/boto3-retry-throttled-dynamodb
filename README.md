@@ -42,6 +42,10 @@ python3 scripts/ranges.py results/raw/my-aws-run
 - In the failed `batch_writer` runs on AWS, 25 items were saved, 25 were forgotten by `batch_writer`, and 10 were never given to it
   because the error stopped the loop. The raw results have totals. An offline test reproduces the split.
 
+The `batch_writer` problem was already reported in [boto3 issue #2088](https://github.com/boto/boto3/issues/2088).
+[PR #2089](https://github.com/boto/boto3/pull/2089) proposed a fix but wasn't merged. These runs reproduce it with boto3 1.44.13.
+`batch_writer` wasn't tested with adaptive mode.
+
 `write_all` is only safe for writes you can repeat. Keep your own copy of the items until it finishes.
 
 MIT licence.

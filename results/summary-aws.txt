@@ -1,0 +1,11 @@
+put_item, 100 writes    runs  saved   requests  quota stops  slowest call (s)
+legacy (10 attempts)    6     76-84   354-379   0            26.371-26.812
+default (1.44.13)       5     4-8     200       59-64        5.934-7.123
+standard, 10 attempts   5     47-67   214-220   30-49        54.577-83.12
+adaptive                6     94-98   171-182   0            35.421-48.426
+
+batch write, 60 items   runs  saved   not saved/buffered  errors
+legacy (10 attempts)    4     25      35                  4
+default (1.44.13)       4     25      35                  4
+standard, 10 attempts   4     60      0                   0
+safe writer             4     60      0                   0

@@ -1,5 +1,7 @@
 """Run the same throttled writes with different retry settings and save every attempt."""
 import json
+import os
+import re
 import sys
 import threading
 import time
@@ -37,17 +39,35 @@ def low_level_item(prefix, n):
 
 
 class Attempts:
-    """Counts the HTTP requests actually sent, grouped by SDK invocation ID."""
+    """Counts botocore's before-send events (HTTP send attempts), grouped by SDK invocation ID.
+
+    An attempt that fails before it reaches AWS still counts, so this isn't the number of requests AWS received.
+    """
 
     def __init__(self, ddb, operation):
-        self.sent, self.lock = [], threading.Lock()
+        self.sent, self.max_headers, self.lock = [], set(), threading.Lock()
         ddb.meta.events.register(f"before-send.dynamodb.{operation}", self._record)
 
     def _record(self, request, **_):
         inv = request.headers.get("amz-sdk-invocation-id", b"")
         inv = inv.decode() if isinstance(inv, bytes) else inv
+        info = request.headers.get("amz-sdk-request", b"")
+        limit = re.search(r"max=(\d+)", info.decode() if isinstance(info, bytes) else info)
         with self.lock:
             self.sent.append((inv, time.monotonic()))
+            if limit:
+                self.max_headers.add(int(limit.group(1)))
+
+
+def retry_config(ddb, requested, attempts):
+    """What this case asked for, and what boto3 used. `resolved` includes the environment and AWS config file.
+
+    boto3 doesn't put its built-in attempt limit in `resolved`. If it sends the limit in a header, it's in
+    `max_attempts_sent`. If that's empty, the header didn't include one.
+    """
+    return {"requested": requested, "resolved": dict(ddb.meta.config.retries or {}),
+            "max_attempts_sent": sorted(attempts.max_headers),
+            "environment": {k: os.environ[k] for k in ("AWS_RETRY_MODE", "AWS_MAX_ATTEMPTS") if k in os.environ}}
 
 
 def drain(ddb_plain, table, limit_s=300):
@@ -122,9 +142,10 @@ def put_case(endpoint, table, label, retries, prefix, reader):
         recovered = {"replayed": len(failed), "not_confirmed": len(left),
                      "stored_after": len(stored_keys(reader, table, prefix))}
     return {"case": label, "kind": "put_item", "calls": ITEMS, "ok": len(ok), "failed": len(failed),
-            "errors": dict(Counter(r["result"] for r in failed)), "http_requests": len(attempts.sent),
-            "first_attempt_throttled": sum((r["retries"] or 0) > 0 or r["result"] != "ok" for r in results),
-            "max_requests_for_one_call": max(Counter(i for i, _ in attempts.sent).values()),
+            "errors": dict(Counter(r["result"] for r in failed)), "http_send_attempts": len(attempts.sent),
+            "retry_config": retry_config(ddb, retries, attempts),
+            "retried_or_failed_calls": sum((r["retries"] or 0) > 0 or r["result"] != "ok" for r in results),
+            "max_send_attempts_for_one_call": max(Counter(i for i, _ in attempts.sent).values()),
             "quota_reached": sum(r["quota_reached"] for r in results),
             "wall_seconds": round(wall, 1), "slowest_call": max(r["seconds"] for r in results),
             "stored_matches_ok": found == ok, "stored_but_reported_failed": len(found - ok),
@@ -151,7 +172,8 @@ def batch_case(endpoint, table, label, retries, prefix, reader):
     missing = {sk for _, sk in wanted} - found
     return {"case": label, "kind": "batch_writer", "items": len(wanted), "error": error,
             "stored": len(found), "missing": len(missing), "still_in_buffer": len(buffered),
-            "missing_and_not_in_buffer": len(missing - buffered), "http_requests": len(attempts.sent),
+            "missing_and_not_in_buffer": len(missing - buffered), "http_send_attempts": len(attempts.sent),
+            "retry_config": retry_config(res.meta.client, retries, attempts),
             "wall_seconds": round(wall, 1)}
 
 
@@ -169,7 +191,7 @@ def safe_case(endpoint, table, prefix, reader):
     return {"case": "safe writer", "kind": "safe_writer", "items": len(items),
             "unconfirmed_at_20s_deadline": len(first_left), "every_missing_item_tracked": tracked,
             "unconfirmed_after_replay": len(left), "stored": len(stored_keys(reader, table, prefix)),
-            "http_requests": len(attempts.sent), "wall_seconds": round(time.monotonic() - t0, 1)}
+            "http_send_attempts": len(attempts.sent), "wall_seconds": round(time.monotonic() - t0, 1)}
 
 
 def main(out, rotate):

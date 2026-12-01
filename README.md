@@ -40,6 +40,20 @@ tables yourself, and delete only what's yours. Emulator runs stop the emulator w
 
 ## Results
 
+**Each `put_item` case makes 100 calls from 8 threads sharing one client.** `HTTP send attempts` counts botocore's `before-send` events. An attempt
+that fails before it reaches AWS still counts, so it isn't the number of requests DynamoDB received.
+
+**Code used for the results:** AWS runs 8 and 9 match commit `b19f87b`. Runs 4-7 used an earlier version with an older setup step. It isn't in
+this repo, but its hashes are in each run's `code-hashes.txt`. v1.0.0 doesn't change the retry options or writes:
+
+- It renames some fields. For example, `first_attempt_throttled` counted every call that was retried or failed, so it's now
+  `retried_or_failed_calls`. The saved results still use the old names, and the summary scripts can read both.
+- For each `put_item` and `batch_writer` case, it also saves the retry settings from the code, the settings boto3 chose, any retry environment
+  variables and the attempt limit if boto3 sends it. **The saved AWS runs don't have this.** I tested it offline and in one emulator run
+  (`emulator-run-6`), but not on AWS. It saved 88 (legacy), 17 (default),
+  45 (standard, 10 attempts) and 97 (adaptive). Three of those are outside the emulator summary's ranges. I kept it separate because its code is
+  different, so three runs weren't enough to show the emulator's full range.
+
 `results/summary-aws.txt` covers AWS runs 4-9, and `results/summary-emulator.txt` covers emulator runs 3-5.
 `results/runs/` has the case totals behind them, plus one result for each `put_item` call.
 
@@ -53,7 +67,10 @@ The `batch_writer` problem was already reported in [boto3 issue #2088](https://g
 [PR #2089](https://github.com/boto/boto3/pull/2089) proposed a fix but wasn't merged. My runs reproduce it with boto3 1.44.13. The issue is marked closed, but the same code is still on boto3's development branch as of December 1, 2026.
 I didn't test `batch_writer` with adaptive mode.
 
-`write_all` is only safe for writes you can repeat. Keep your own copy of the items until it finishes.
+`write_all` is for this lab. It only does puts to one table, and takes items in the low-level format. Every item needs its own key, and every put
+must be safe to repeat. The deadline only stops new requests from starting, so one that's already running can finish later. Keep your own copy
+of the items until it finishes. `BatchWriteItem` can't put a condition on each item. If other code can update the same items, use conditional
+single-item writes or a transaction.
 
 ## Licence
 

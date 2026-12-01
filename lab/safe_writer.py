@@ -3,6 +3,11 @@
 An item leaves `pending` only after DynamoDB accepts it. Whatever is left when the
 deadline passes is returned, so the caller can save it and replay it later.
 Only use this with writes that are safe to repeat: a timed-out call may have worked.
+
+It only does puts to one table, and takes items in the low-level format ({"pk": {"S": "a"}}). The items must have
+different keys, because BatchWriteItem rejects duplicates in one request. The deadline only stops new requests from
+starting: one that's already running can finish later. BatchWriteItem can't put a condition on each item. If other
+code may update the same items, use conditional single-item writes or a transaction instead.
 """
 import random
 import time

@@ -4,10 +4,13 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
+# The saved AWS and emulator runs use the old name for this field. The value is the same.
+OLD_NAMES = {"http_requests": "http_send_attempts"}
+
 put, batch, safe = defaultdict(list), defaultdict(list), []
 for folder in sys.argv[1:]:
     for line in (Path(folder) / "cases.jsonl").read_text().splitlines():
-        d = json.loads(line)
+        d = {OLD_NAMES.get(k, k): v for k, v in json.loads(line).items()}
         if d["kind"] == "safe_writer":
             safe.append(d)
         else:
@@ -19,9 +22,9 @@ def span(rows, key):
     return f"{v[0]}" if v[0] == v[-1] else f"{v[0]}-{v[-1]}"
 
 
-print(f"{'put_item, 100 writes':<24}{'runs':<6}{'saved':<8}{'requests':<10}{'quota stops':<13}{'slowest call (s)'}")
+print(f"{'put_item, 100 writes':<24}{'runs':<6}{'saved':<8}{'HTTP send attempts':<20}{'quota stops':<13}{'slowest call (s)'}")
 for case, rows in put.items():
-    print(f"{case:<24}{len(rows):<6}{span(rows, 'ok'):<8}{span(rows, 'http_requests'):<10}"
+    print(f"{case:<24}{len(rows):<6}{span(rows, 'ok'):<8}{span(rows, 'http_send_attempts'):<20}"
           f"{span(rows, 'quota_reached'):<13}{span(rows, 'slowest_call')}")
 print(f"\n{'batch write, 60 items':<24}{'runs':<6}{'saved':<8}{'not saved/buffered':<20}errors")
 for case, rows in batch.items():

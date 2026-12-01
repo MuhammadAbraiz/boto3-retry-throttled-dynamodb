@@ -152,3 +152,49 @@ def test_drain_still_raises_other_errors():
 
     with pytest.raises(ClientError):
         experiment.drain(Denied(), "t")
+
+
+@pytest.mark.parametrize("env,requested,resolved,limits", [
+    ({}, None, {"mode": "standard"}, [4]),
+    ({"AWS_RETRY_MODE": "legacy"}, None, {"mode": "legacy"}, None),
+    ({}, {"mode": "standard", "total_max_attempts": 10}, {"mode": "standard", "total_max_attempts": 10}, [10]),
+], ids=["default", "mode from the environment", "set in code"])
+def test_saved_retry_config_is_what_boto3_used(monkeypatch, env, requested, resolved, limits):
+    from botocore.awsrequest import AWSResponse
+    from lab.experiment import Attempts, retry_config
+    for k in ("AWS_RETRY_MODE", "AWS_MAX_ATTEMPTS"):
+        monkeypatch.delenv(k, raising=False)
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.setenv("AWS_CONFIG_FILE", "/dev/null")
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    c = real_client(retries=requested) if requested else real_client()
+    attempts = Attempts(c, "PutItem")
+
+    class Raw:
+        def stream(self, *a, **k):
+            yield b'{"__type":"ProvisionedThroughputExceededException","message":"x"}'
+
+    c.meta.events.register("before-send.dynamodb.PutItem", lambda **_: AWSResponse("http://x", 400, {}, Raw()))
+    with pytest.raises(ClientError):
+        c.put_item(TableName="t", Item=item(1))
+    saved = retry_config(c, requested, attempts)
+    assert (saved["requested"], saved["resolved"], saved["environment"]) == (requested, resolved, env)
+    if limits:
+        assert saved["max_attempts_sent"] == limits and len(attempts.sent) == limits[0]
+
+
+def test_summary_reads_old_and_new_field_names(tmp_path):
+    import json
+    import subprocess
+    import sys
+    out = []
+    for name in ("http_requests", "http_send_attempts"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "cases.jsonl").write_text(json.dumps(
+            {"kind": "put_item", "case": "x", "ok": 1, name: 200, "quota_reached": 0, "slowest_call": 1.0}) + "\n")
+        (tmp_path / name / "cases.jsonl").open("a").write(json.dumps(
+            {"kind": "safe_writer", "stored": 60, "every_missing_item_tracked": True}) + "\n")
+        out.append(subprocess.run([sys.executable, "scripts/ranges.py", tmp_path / name],
+                                  capture_output=True, text=True, check=True).stdout)
+    assert out[0] == out[1] and "HTTP send attempts" in out[0] and "200" in out[0]

@@ -50,7 +50,7 @@ tables yourself, and delete only what's yours. Emulator runs stop the emulator w
   because the error stopped the loop. The raw results have totals. An offline test reproduces the split.
 
 The `batch_writer` problem was already reported in [boto3 issue #2088](https://github.com/boto/boto3/issues/2088).
-[PR #2089](https://github.com/boto/boto3/pull/2089) proposed a fix but wasn't merged. My runs reproduce it with boto3 1.44.13.
+[PR #2089](https://github.com/boto/boto3/pull/2089) proposed a fix but wasn't merged. My runs reproduce it with boto3 1.44.13. The issue is marked closed, but the same code is still on boto3's development branch as of December 1, 2026.
 I didn't test `batch_writer` with adaptive mode.
 
 `write_all` is only safe for writes you can repeat. Keep your own copy of the items until it finishes.
